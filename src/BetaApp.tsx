@@ -16,7 +16,7 @@ export default function BetaApp() {
 
   return (
     <div className="app">
-      {/* noindex for beta — keep out of search results until ready */}
+      {/* SEO robots also applied via applyPageSeo in main.tsx */}
       <meta name="robots" content="noindex,nofollow" />
 
       <header className="app-header">

@@ -40,6 +40,19 @@ export default function SidingApp() {
       </nav>
 
       <main className="app-main">
+        <section className="seo-intro" aria-label="Siding takeoff overview">
+          <h2>Quick Siding Estimates for Yard Pricing</h2>
+          <p>
+            Use Lumberly&apos;s free siding takeoff calculator to turn wall dimensions into
+            squares and trim quantities. Estimate vinyl or fiber cement coverage, deduct
+            doors and windows, and get J-channel and corner counts before you request pricing.
+          </p>
+          <ul>
+            <li>Siding squares with waste for vinyl or Hardie / fiber cement.</li>
+            <li>Per-wall openings deducted; rectangle, gable, and trapezoid shapes.</li>
+            <li>Export or print a material list for the lumber or specialty supplier.</li>
+          </ul>
+        </section>
         <SidingForm onSubmit={handleSubmit} />
 
         {totals && (
