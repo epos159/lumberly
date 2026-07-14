@@ -4,6 +4,8 @@ import type {
   BetaZone,
   BetaStory,
   BetaRoom,
+  BetaInteriorWallRun,
+  BetaInteriorMode,
 } from '../betaTypes'
 import type {
   Opening,
@@ -16,12 +18,14 @@ import type {
   RafterSize,
   CeilingType,
 } from '../types'
+import { OPENING_PRESETS, findOpeningPreset, parseOpeningCode } from '../utils/openingPresets'
 
 interface BetaFormProps {
   onSubmit: (input: BetaInput) => void
 }
 
-const STORAGE_KEY = 'lumberly-beta-form-state-v2'
+const STORAGE_KEY = 'lumberly-beta-form-state-v3'
+const LEGACY_STORAGE_KEYS = ['lumberly-beta-form-state-v2', 'lumberly-beta-form-state']
 
 const defaultRoof: BetaInput['roof'] = {
   includeRoof: false,
@@ -58,8 +62,45 @@ function defaultStory(ceilingHeightFt = 9): BetaStory {
     exteriorWallLf: 0,
     ceilingHeightFt,
     rooms: [],
+    interiorWalls: [],
+    openings: [],
+    interiorMode: 'measured',
     differentSize: false,
+    useFootprintForArea: false,
+    footprintLengthFt: 0,
+    footprintLengthIn: 0,
+    footprintWidthFt: 0,
+    footprintWidthIn: 0,
   }
+}
+
+function defaultInteriorWall(): BetaInteriorWallRun {
+  return { id: generateId(), lf: 0 }
+}
+
+function defaultOpening(): Opening {
+  return {
+    id: generateId(),
+    type: 'door',
+    widthFt: 3,
+    widthIn: 0,
+    heightFt: 6,
+    heightIn: 8,
+    sillHeightFt: 0,
+    sillHeightIn: 0,
+    quantity: 1,
+  }
+}
+
+function footprintAreaSqFt(story: BetaStory): number {
+  const lengthFt = (story.footprintLengthFt ?? 0) + (story.footprintLengthIn ?? 0) / 12
+  const widthFt = (story.footprintWidthFt ?? 0) + (story.footprintWidthIn ?? 0) / 12
+  return Math.round(lengthFt * widthFt)
+}
+
+function applyFootprintArea(story: BetaStory): BetaStory {
+  if (!story.useFootprintForArea) return story
+  return { ...story, areaSqFt: footprintAreaSqFt(story) }
 }
 
 function defaultZone(name: string): BetaZone {
@@ -155,10 +196,10 @@ function MeasureDiagram() {
         <text x="195" y="48" fontSize="9" fill="#dc2626">for exterior LF</text>
       </svg>
       <ul className="beta-measure-legend">
-        <li><span className="beta-legend-swatch beta-legend-red" /> Red — new exterior walls (measure lineal feet)</li>
-        <li><span className="beta-legend-swatch beta-legend-blue" /> Blue — interior partitions (enter as rooms below)</li>
-        <li><span className="beta-legend-swatch beta-legend-fill" /> Shaded — floor area (measure sq ft)</li>
-        <li>Sq ft drives joists &amp; subfloor; exterior LF drives wall studs &amp; sheathing — both needed for L-shapes.</li>
+        <li><span className="beta-legend-swatch beta-legend-red" /> Red — new exterior walls (measure LF above)</li>
+        <li><span className="beta-legend-swatch beta-legend-blue" /> Blue — interior only (measured LF or rooms, one per floor)</li>
+        <li><span className="beta-legend-swatch beta-legend-fill" /> Shaded — floor area (sq ft for joists &amp; subfloor)</li>
+        <li><strong>Don&apos;t double-count:</strong> exterior LF is separate from interior walls. A room like a master bedroom with 3 exterior sides only needs its <em>interior</em> partition entered below.</li>
       </ul>
     </div>
   )
@@ -220,12 +261,53 @@ function BetaRoomRow({
             <option value={2}>2</option>
             <option value={3}>3 (e.g. bathroom)</option>
           </select>
-          <span className="field-hint-inline">Blue lines on diagram — 1–2 shared; 3 = enclosed room</span>
+          <span className="field-hint-inline">1–2 shared with adjacent rooms; 3 = enclosed (e.g. bath)</span>
         </div>
       </div>
       {canRemove && (
         <button type="button" className="btn-remove" onClick={onRemove} aria-label="Remove room">×</button>
       )}
+    </div>
+  )
+}
+
+function InteriorWallRunRow({
+  wall,
+  onChange,
+  onRemove,
+}: {
+  wall: BetaInteriorWallRun
+  onChange: (w: BetaInteriorWallRun) => void
+  onRemove: () => void
+}) {
+  return (
+    <div className="beta-interior-wall-row">
+      <div className="field">
+        <label>Name (optional)</label>
+        <input
+          type="text"
+          value={wall.name ?? ''}
+          onChange={(e) => onChange({ ...wall, name: e.target.value })}
+          placeholder="e.g. Master partition, Closet"
+          className="beta-room-name-input"
+        />
+      </div>
+      <div className="field">
+        <label>Lineal feet</label>
+        <div className="beta-input-row">
+          <input
+            type="number"
+            min={0}
+            step={0.5}
+            value={wall.lf || ''}
+            onChange={(e) => onChange({ ...wall, lf: parseFloat(e.target.value) || 0 })}
+            placeholder="14"
+            className="beta-number-input"
+          />
+          <span className="beta-unit-label">lin ft</span>
+        </div>
+      </div>
+      <button type="button" className="btn-remove" onClick={onRemove} aria-label="Remove wall">×</button>
     </div>
   )
 }
@@ -248,16 +330,50 @@ function FloorSection({
     ? `Using 1st floor: ${firstFloor.areaSqFt} sq ft, ${firstFloor.exteriorWallLf} LF exterior`
     : null
 
+  function updateStory(patch: Partial<BetaStory>) {
+    onChange(applyFootprintArea({ ...story, ...patch }))
+  }
+
+  function addInteriorWall() {
+    updateStory({ interiorWalls: [...story.interiorWalls, defaultInteriorWall()] })
+  }
+
+  function updateInteriorWall(updated: BetaInteriorWallRun) {
+    updateStory({
+      interiorWalls: story.interiorWalls.map((w) => (w.id === updated.id ? updated : w)),
+    })
+  }
+
+  function removeInteriorWall(id: string) {
+    updateStory({ interiorWalls: story.interiorWalls.filter((w) => w.id !== id) })
+  }
+
+  function addOpening() {
+    updateStory({ openings: [...story.openings, defaultOpening()] })
+  }
+
+  function updateOpening(updated: Opening) {
+    updateStory({ openings: story.openings.map((o) => (o.id === updated.id ? updated : o)) })
+  }
+
+  function removeOpening(id: string) {
+    updateStory({ openings: story.openings.filter((o) => o.id !== id) })
+  }
+
   function addRoom() {
-    onChange({ ...story, rooms: [...story.rooms, defaultRoom()] })
+    updateStory({ rooms: [...story.rooms, defaultRoom()] })
   }
 
   function updateRoom(updated: BetaRoom) {
-    onChange({ ...story, rooms: story.rooms.map((r) => (r.id === updated.id ? updated : r)) })
+    updateStory({ rooms: story.rooms.map((r) => (r.id === updated.id ? updated : r)) })
   }
 
   function removeRoom(id: string) {
-    onChange({ ...story, rooms: story.rooms.filter((r) => r.id !== id) })
+    updateStory({ rooms: story.rooms.filter((r) => r.id !== id) })
+  }
+
+  function patchFootprint(patch: Partial<BetaStory>) {
+    updateStory(patch)
   }
 
   return (
@@ -270,8 +386,7 @@ function FloorSection({
               checked={story.differentSize === true}
               onChange={(e) => {
                 const differentSize = e.target.checked
-                onChange({
-                  ...story,
+                updateStory({
                   differentSize,
                   ...(differentSize || !firstFloor
                     ? {}
@@ -292,47 +407,92 @@ function FloorSection({
       )}
 
       {showSizeFields && (
-        <div className="beta-story-inputs beta-story-inputs-compact">
-          <div className="field">
-            <label>{floorLabel} — Floor area</label>
-            <div className="beta-input-row">
+        <>
+          <div className="radio-group beta-footprint-toggle">
+            <label>
               <input
-                type="number"
-                min={0}
-                step={1}
-                value={story.areaSqFt || ''}
-                onChange={(e) => onChange({ ...story, areaSqFt: parseFloat(e.target.value) || 0 })}
-                placeholder="320"
-                className="beta-number-input"
+                type="checkbox"
+                checked={story.useFootprintForArea === true}
+                onChange={(e) => {
+                  const useFootprintForArea = e.target.checked
+                  const next = { ...story, useFootprintForArea }
+                  updateStory(
+                    useFootprintForArea
+                      ? { useFootprintForArea, areaSqFt: footprintAreaSqFt(next) }
+                      : { useFootprintForArea },
+                  )
+                }}
               />
-              <span className="beta-unit-label">sq ft</span>
-            </div>
-            <span className="field-hint-inline">Measured from plan — actual area for L-shapes</span>
+              Simple rectangle — use length × width for floor area
+            </label>
           </div>
-          <div className="field">
-            <label>{floorLabel} — New exterior wall LF</label>
-            <div className="beta-input-row">
-              <input
-                type="number"
-                min={0}
-                step={0.5}
-                value={story.exteriorWallLf || ''}
-                onChange={(e) => onChange({ ...story, exteriorWallLf: parseFloat(e.target.value) || 0 })}
-                placeholder="72"
-                className="beta-number-input"
+
+          {story.useFootprintForArea && (
+            <div className="beta-footprint-fields">
+              <DimensionInput
+                label="Footprint length"
+                feet={story.footprintLengthFt ?? 0}
+                inches={story.footprintLengthIn ?? 0}
+                onFeetChange={(v) => patchFootprint({ footprintLengthFt: v })}
+                onInchesChange={(v) => patchFootprint({ footprintLengthIn: v })}
               />
-              <span className="beta-unit-label">lin ft</span>
+              <DimensionInput
+                label="Footprint width"
+                feet={story.footprintWidthFt ?? 0}
+                inches={story.footprintWidthIn ?? 0}
+                onFeetChange={(v) => patchFootprint({ footprintWidthFt: v })}
+                onInchesChange={(v) => patchFootprint({ footprintWidthIn: v })}
+              />
+              <p className="field-hint">
+                Floor area: <strong>{footprintAreaSqFt(story)} sq ft</strong> (auto).
+                Exterior LF still measured from plan for L-shapes and additions.
+              </p>
             </div>
-            <span className="field-hint-inline">Walk the red walls — exclude tie-in</span>
+          )}
+
+          <div className="beta-story-inputs beta-story-inputs-compact">
+            <div className="field">
+              <label>{floorLabel} — Floor area</label>
+              <div className="beta-input-row">
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={story.areaSqFt || ''}
+                  onChange={(e) => updateStory({ areaSqFt: parseFloat(e.target.value) || 0, useFootprintForArea: false })}
+                  placeholder="320"
+                  className="beta-number-input"
+                  readOnly={story.useFootprintForArea === true}
+                />
+                <span className="beta-unit-label">sq ft</span>
+              </div>
+              <span className="field-hint-inline">Joists &amp; subfloor — measure total deck area</span>
+            </div>
+            <div className="field">
+              <label>{floorLabel} — New exterior wall LF</label>
+              <div className="beta-input-row">
+                <input
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={story.exteriorWallLf || ''}
+                  onChange={(e) => updateStory({ exteriorWallLf: parseFloat(e.target.value) || 0 })}
+                  placeholder="72"
+                  className="beta-number-input"
+                />
+                <span className="beta-unit-label">lin ft</span>
+              </div>
+              <span className="field-hint-inline">Walk red walls only — studs, plates &amp; sheathing</span>
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       <div className="field">
         <label>{floorLabel} — Ceiling height</label>
         <select
           value={story.ceilingHeightFt}
-          onChange={(e) => onChange({ ...story, ceilingHeightFt: parseFloat(e.target.value) })}
+          onChange={(e) => updateStory({ ceilingHeightFt: parseFloat(e.target.value) })}
         >
           {CEILING_OPTIONS.map((h) => (
             <option key={h} value={h}>{h === Math.floor(h) ? `${h}′` : `${Math.floor(h)}′${(h % 1) * 12}″`}</option>
@@ -340,20 +500,73 @@ function FloorSection({
         </select>
       </div>
 
-      <div className="beta-rooms-block">
-        <div className="beta-story-label">Rooms on {floorLabel.toLowerCase()}</div>
-        <p className="field-hint">Interior partitions for this floor — drives 2×4 stud count.</p>
-        {story.rooms.map((room, index) => (
-          <BetaRoomRow
-            key={room.id}
-            room={room}
-            index={index}
-            onChange={updateRoom}
-            onRemove={() => removeRoom(room.id)}
-            canRemove={story.rooms.length > 0}
+      <div className="beta-interior-mode-block">
+        <div className="beta-story-label">Interior partitions on {floorLabel.toLowerCase()}</div>
+        <p className="field-hint">
+          Pick one method for this floor. Exterior walls are entered above — don&apos;t count them here.
+        </p>
+        <div className="beta-interior-mode radio-group">
+          <label>
+            <input
+              type="radio"
+              name={`interior-mode-${floorLabel}`}
+              checked={story.interiorMode === 'measured'}
+              onChange={() => updateStory({ interiorMode: 'measured' as BetaInteriorMode })}
+            />
+            Measured LF from plan
+          </label>
+          <label>
+            <input
+              type="radio"
+              name={`interior-mode-${floorLabel}`}
+              checked={story.interiorMode === 'rooms'}
+              onChange={() => updateStory({ interiorMode: 'rooms' as BetaInteriorMode })}
+            />
+            Room layout estimate
+          </label>
+        </div>
+      </div>
+
+      {story.interiorMode === 'measured' ? (
+        <div className="beta-interior-walls-block">
+          {story.interiorWalls.map((wall) => (
+            <InteriorWallRunRow
+              key={wall.id}
+              wall={wall}
+              onChange={updateInteriorWall}
+              onRemove={() => removeInteriorWall(wall.id)}
+            />
+          ))}
+          <button type="button" className="btn-add" onClick={addInteriorWall}>+ Add interior wall (LF)</button>
+        </div>
+      ) : (
+        <div className="beta-rooms-block">
+          {story.rooms.map((room, index) => (
+            <BetaRoomRow
+              key={room.id}
+              room={room}
+              index={index}
+              onChange={updateRoom}
+              onRemove={() => removeRoom(room.id)}
+              canRemove={story.rooms.length > 0}
+            />
+          ))}
+          <button type="button" className="btn-add" onClick={addRoom}>+ Add room</button>
+        </div>
+      )}
+
+      <div className="beta-openings-block">
+        <div className="beta-story-label">Doors &amp; windows on {floorLabel.toLowerCase()}</div>
+        <p className="field-hint">Use plan code (e.g. 3068, 2840) or enter size manually.</p>
+        {story.openings.map((opening) => (
+          <OpeningRow
+            key={opening.id}
+            opening={opening}
+            onChange={updateOpening}
+            onRemove={() => removeOpening(opening.id)}
           />
         ))}
-        <button type="button" className="btn-add" onClick={addRoom}>+ Add room</button>
+        <button type="button" className="btn-add" onClick={addOpening}>+ Add opening</button>
       </div>
     </div>
   )
@@ -383,6 +596,9 @@ function ZoneCard({
         exteriorWallLf: zone.firstFloor.exteriorWallLf,
         ceilingHeightFt: 8,
         rooms: [],
+        interiorWalls: [],
+        openings: [],
+        interiorMode: 'measured',
         differentSize: false,
       },
     })
@@ -473,8 +689,61 @@ function OpeningRow({
   onChange: (o: Opening) => void
   onRemove: () => void
 }) {
+  function applyPlanCode(raw: string) {
+    const preset = findOpeningPreset(raw) ?? parseOpeningCode(raw)
+    if (!preset) return
+    onChange({
+      ...opening,
+      type: preset.type,
+      widthFt: preset.widthFt,
+      widthIn: preset.widthIn,
+      heightFt: preset.heightFt,
+      heightIn: preset.heightIn,
+    })
+  }
+
   return (
     <div className="opening-row">
+      <div className="field opening-preset-field">
+        <label>Plan code</label>
+        <select
+          className="opening-preset-select"
+          value=""
+          onChange={(e) => {
+            if (e.target.value) applyPlanCode(e.target.value)
+          }}
+        >
+          <option value="">Select…</option>
+          <optgroup label="Doors">
+            {OPENING_PRESETS.filter((p) => p.type === 'door').map((p) => (
+              <option key={p.code} value={p.code}>{p.label}</option>
+            ))}
+          </optgroup>
+          <optgroup label="Windows">
+            {OPENING_PRESETS.filter((p) => p.type === 'window').map((p) => (
+              <option key={p.code} value={p.code}>{p.label}</option>
+            ))}
+          </optgroup>
+        </select>
+        <input
+          type="text"
+          className="opening-code-input"
+          placeholder="or type 3068"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              applyPlanCode((e.target as HTMLInputElement).value)
+              ;(e.target as HTMLInputElement).value = ''
+            }
+          }}
+          onBlur={(e) => {
+            if (e.target.value.trim()) {
+              applyPlanCode(e.target.value)
+              e.target.value = ''
+            }
+          }}
+        />
+      </div>
       <select value={opening.type} onChange={(e) => onChange({ ...opening, type: e.target.value as OpeningType })}>
         <option value="door">Door</option>
         <option value="window">Window</option>
@@ -514,13 +783,51 @@ function normalizeRoom(r: Partial<BetaRoom> & { id?: string }): BetaRoom {
   }
 }
 
+function normalizeInteriorWall(w: Partial<BetaInteriorWallRun> & { id?: string }): BetaInteriorWallRun {
+  return {
+    id: w.id || generateId(),
+    name: w.name,
+    lf: w.lf ?? 0,
+  }
+}
+
+function normalizeOpening(o: Partial<Opening> & { id?: string }): Opening {
+  return {
+    id: o.id || generateId(),
+    type: o.type ?? 'door',
+    widthFt: o.widthFt ?? 0,
+    widthIn: o.widthIn ?? 0,
+    heightFt: o.heightFt ?? 0,
+    heightIn: o.heightIn ?? 0,
+    sillHeightFt: o.sillHeightFt ?? 0,
+    sillHeightIn: o.sillHeightIn ?? 0,
+    quantity: o.quantity ?? 1,
+  }
+}
+
+function inferInteriorMode(s: Partial<BetaStory> | undefined): BetaInteriorMode {
+  if (s?.interiorMode === 'measured' || s?.interiorMode === 'rooms') return s.interiorMode
+  const hasMeasured = Array.isArray(s?.interiorWalls) && s.interiorWalls.some((w) => (w.lf ?? 0) > 0)
+  const hasRooms = Array.isArray(s?.rooms) && s.rooms.some((r) => (r.partitionWalls ?? 0) > 0)
+  if (hasRooms && !hasMeasured) return 'rooms'
+  return 'measured'
+}
+
 function normalizeStory(s: Partial<BetaStory> | undefined, ceilingDefault: number): BetaStory {
   return {
     areaSqFt: s?.areaSqFt ?? 0,
     exteriorWallLf: s?.exteriorWallLf ?? 0,
     ceilingHeightFt: s?.ceilingHeightFt ?? ceilingDefault,
     rooms: Array.isArray(s?.rooms) ? s.rooms.map(normalizeRoom) : [],
+    interiorWalls: Array.isArray(s?.interiorWalls) ? s.interiorWalls.map(normalizeInteriorWall) : [],
+    openings: Array.isArray(s?.openings) ? s.openings.map(normalizeOpening) : [],
+    interiorMode: inferInteriorMode(s),
     differentSize: s?.differentSize ?? false,
+    useFootprintForArea: s?.useFootprintForArea ?? false,
+    footprintLengthFt: s?.footprintLengthFt ?? 0,
+    footprintLengthIn: s?.footprintLengthIn ?? 0,
+    footprintWidthFt: s?.footprintWidthFt ?? 0,
+    footprintWidthIn: s?.footprintWidthIn ?? 0,
   }
 }
 
@@ -543,7 +850,6 @@ function getDefaultState(): BetaInput {
   return {
     projectName: '',
     zones: [defaultZone('Addition')],
-    openings: [],
     floorSpacing: 16,
     wallSpacing: 16,
     roofSpacing: 16,
@@ -554,26 +860,37 @@ function getDefaultState(): BetaInput {
   }
 }
 
+function parseStoredState(raw: string): BetaInput {
+  const parsed = JSON.parse(raw) as Partial<BetaInput> & { openings?: Opening[] }
+  const def = getDefaultState()
+  let zones = Array.isArray(parsed.zones) && parsed.zones.length > 0
+    ? parsed.zones.map((z, i) => normalizeZone(z, i))
+    : def.zones
+
+  const legacyOpenings = Array.isArray(parsed.openings) ? parsed.openings : []
+  if (legacyOpenings.length > 0 && zones[0] && zones[0].firstFloor.openings.length === 0) {
+    zones = zones.map((z, i) =>
+      i === 0
+        ? { ...z, firstFloor: { ...z.firstFloor, openings: legacyOpenings.map(normalizeOpening) } }
+        : z,
+    )
+  }
+
+  return {
+    ...def,
+    ...parsed,
+    zones,
+    roof: { ...defaultRoof, ...parsed.roof },
+  }
+}
+
 function loadState(): BetaInput {
-  try {
-    const s = localStorage.getItem(STORAGE_KEY)
-    if (s) {
-      const parsed = JSON.parse(s) as Partial<BetaInput>
-      const def = getDefaultState()
-      const zones = Array.isArray(parsed.zones) && parsed.zones.length > 0
-        ? parsed.zones.map((z, i) => normalizeZone(z, i))
-        : def.zones
-      return {
-        ...def,
-        ...parsed,
-        zones,
-        openings: Array.isArray(parsed.openings)
-          ? parsed.openings.map((o) => ({ ...o, id: o.id || generateId() }))
-          : [],
-        roof: { ...defaultRoof, ...parsed.roof },
-      }
-    }
-  } catch { /* ignore */ }
+  for (const key of [STORAGE_KEY, ...LEGACY_STORAGE_KEYS]) {
+    try {
+      const s = localStorage.getItem(key)
+      if (s) return parseStoredState(s)
+    } catch { /* ignore */ }
+  }
   return getDefaultState()
 }
 
@@ -581,7 +898,6 @@ export default function BetaForm({ onSubmit }: BetaFormProps) {
   const initialState = useRef(loadState()).current
   const [projectName, setProjectName] = useState(initialState.projectName ?? '')
   const [zones, setZones] = useState<BetaZone[]>(initialState.zones)
-  const [openings, setOpenings] = useState<Opening[]>(initialState.openings)
   const [floorSpacing, setFloorSpacing] = useState<FramingSpacing>(initialState.floorSpacing)
   const [wallSpacing, setWallSpacing] = useState<FramingSpacing>(initialState.wallSpacing)
   const [roofSpacing, setRoofSpacing] = useState<FramingSpacing>(initialState.roofSpacing)
@@ -597,11 +913,11 @@ export default function BetaForm({ onSubmit }: BetaFormProps) {
   const saveToStorage = useCallback(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        projectName, zones, openings, floorSpacing, wallSpacing,
+        projectName, zones, floorSpacing, wallSpacing,
         roofSpacing, joistDirection, roof, wasteFactorPct, ptRimJoistAtGrade,
       }))
     } catch { /* ignore */ }
-  }, [projectName, zones, openings, floorSpacing, wallSpacing, roofSpacing, joistDirection, roof, wasteFactorPct, ptRimJoistAtGrade])
+  }, [projectName, zones, floorSpacing, wallSpacing, roofSpacing, joistDirection, roof, wasteFactorPct, ptRimJoistAtGrade])
 
   useEffect(() => {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
@@ -629,25 +945,6 @@ export default function BetaForm({ onSubmit }: BetaFormProps) {
     setZones((prev) => prev.map((z) => (z.id === updated.id ? updated : z)))
   }, [])
 
-  const addOpening = useCallback(() => {
-    setOpenings((prev) => [...prev, {
-      id: generateId(),
-      type: 'door' as const,
-      widthFt: 3, widthIn: 0,
-      heightFt: 6, heightIn: 8,
-      sillHeightFt: 0, sillHeightIn: 0,
-      quantity: 1,
-    }])
-  }, [])
-
-  const removeOpening = useCallback((id: string) => {
-    setOpenings((prev) => prev.filter((o) => o.id !== id))
-  }, [])
-
-  const updateOpening = useCallback((updated: Opening) => {
-    setOpenings((prev) => prev.map((o) => (o.id === updated.id ? updated : o)))
-  }, [])
-
   function validateStory(story: BetaStory, firstFloor: BetaStory | undefined, label: string): string | null {
     const effective = firstFloor && story.differentSize === false
       ? { ...story, areaSqFt: firstFloor.areaSqFt, exteriorWallLf: firstFloor.exteriorWallLf }
@@ -672,7 +969,6 @@ export default function BetaForm({ onSubmit }: BetaFormProps) {
     onSubmit({
       projectName: projectName.trim() || undefined,
       zones,
-      openings,
       floorSpacing,
       wallSpacing,
       roofSpacing,
@@ -714,8 +1010,7 @@ export default function BetaForm({ onSubmit }: BetaFormProps) {
       <fieldset className="form-section">
         <legend>Building zones</legend>
         <p className="field-hint">
-          One zone = one addition or wing (e.g. main addition + separate garage).
-          Each zone has a 1st floor and optional 2nd floor with its own rooms.
+          One zone = one addition or wing. Each floor has its own exterior LF, interior walls, rooms, and openings.
         </p>
         <MeasureDiagram />
         {zones.map((zone, index) => (
@@ -784,19 +1079,6 @@ export default function BetaForm({ onSubmit }: BetaFormProps) {
             </label>
           </div>
         </div>
-      </fieldset>
-
-      <fieldset className="form-section">
-        <legend>Openings (doors &amp; windows)</legend>
-        {openings.map((opening) => (
-          <OpeningRow
-            key={opening.id}
-            opening={opening}
-            onChange={updateOpening}
-            onRemove={() => removeOpening(opening.id)}
-          />
-        ))}
-        <button type="button" className="btn-add" onClick={addOpening}>+ Add opening</button>
       </fieldset>
 
       <fieldset className="form-section">

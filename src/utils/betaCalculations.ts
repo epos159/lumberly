@@ -1,5 +1,5 @@
-import type { BetaInput, BetaStory, BetaRoom } from '../betaTypes'
-import type { MaterialItem } from '../types'
+import type { BetaInput, BetaStory, BetaRoom, BetaInteriorWallRun } from '../betaTypes'
+import type { MaterialItem, Opening } from '../types'
 
 function toInches(ft: number): number {
   return ft * 12
@@ -62,20 +62,97 @@ function storyPartitionItems(
   const prefix = isSecond ? `${label} 2nd floor ` : `${label} `
   const studCount = Math.ceil((totalPartitionLinealFt * 12) / wallSpacingIn) + 4
   items.push({
-    description: `2x4 x ${ceilingHeightFt}' ${prefix}partition studs`,
+    description: `2x4 x ${ceilingHeightFt}' ${prefix}partition studs (rooms)`,
     quantity: studCount,
     unit: 'pcs',
-    notes: `${wallSpacingIn}" OC, interior partitions`,
+    notes: `${wallSpacingIn}" OC, from room layout`,
     zone: isSecond ? 'second-floor' : 'walls',
   })
-  const plateLinealFt = totalPartitionLinealFt * 3
   items.push({
-    description: `2x4 x 8' ${prefix}partition plates`,
-    quantity: Math.ceil(plateLinealFt / 8),
+    description: `2x4 x 8' ${prefix}partition plates (rooms)`,
+    quantity: Math.ceil((totalPartitionLinealFt * 3) / 8),
     unit: 'pcs',
     notes: 'Double top plate',
     zone: isSecond ? 'second-floor' : 'walls',
   })
+  return items
+}
+
+function storyMeasuredInteriorItems(
+  walls: BetaInteriorWallRun[],
+  ceilingHeightFt: number,
+  label: string,
+  wallSpacingIn: number,
+  isSecond: boolean,
+): MaterialItem[] {
+  const items: MaterialItem[] = []
+  const totalLf = walls.filter((w) => w.lf > 0).reduce((sum, w) => sum + w.lf, 0)
+  if (totalLf <= 0) return items
+
+  const prefix = isSecond ? `${label} 2nd floor ` : `${label} `
+  const studCount = Math.ceil((totalLf * 12) / wallSpacingIn) + 4
+  const wallNames = walls
+    .filter((w) => w.lf > 0)
+    .map((w) => (w.name ? `${w.name} (${w.lf} LF)` : `${w.lf} LF`))
+    .join('; ')
+
+  items.push({
+    description: `2x4 x ${ceilingHeightFt}' ${prefix}partition studs (measured)`,
+    quantity: studCount,
+    unit: 'pcs',
+    notes: `${wallSpacingIn}" OC — ${wallNames}`,
+    zone: isSecond ? 'second-floor' : 'walls',
+  })
+  items.push({
+    description: `2x4 x 8' ${prefix}partition plates (measured)`,
+    quantity: Math.ceil((totalLf * 3) / 8),
+    unit: 'pcs',
+    notes: 'Double top plate',
+    zone: isSecond ? 'second-floor' : 'walls',
+  })
+  return items
+}
+
+function storyOpeningItems(
+  openings: Opening[],
+  label: string,
+  wallSpacingIn: number,
+  isSecond: boolean,
+): MaterialItem[] {
+  const items: MaterialItem[] = []
+  const floorPrefix = isSecond ? `${label} 2nd floor ` : `${label} `
+
+  for (const opening of openings) {
+    const qty = opening.quantity || 1
+    const openingWidthIn = opening.widthFt * 12 + opening.widthIn
+    const headerLength = openingWidthIn + 6
+    const dimStr = `${opening.widthFt}'${opening.widthIn}" × ${opening.heightFt}'${opening.heightIn}"`
+    const qtyLabel = qty > 1 ? `${qty}× ` : ''
+    items.push({
+      description: `${floorPrefix}${qtyLabel}${opening.type} ${dimStr} – 2-ply 2x12 header`,
+      quantity: 2 * qty,
+      unit: 'pcs',
+      notes: `Two 2x12s, ${headerLength}" rough`,
+      zone: isSecond ? 'second-floor' : 'walls',
+    })
+    items.push({
+      description: `  King studs (2) + Jack studs (2)`,
+      quantity: 4 * qty,
+      unit: 'pcs',
+      zone: isSecond ? 'second-floor' : 'walls',
+    })
+    const sillHeightIn = (opening.sillHeightFt ?? 0) * 12 + (opening.sillHeightIn ?? 0)
+    if (sillHeightIn > 0) {
+      const cripplesBelow = Math.ceil(openingWidthIn / wallSpacingIn) + 1
+      items.push({
+        description: `  Cripple studs below sill`,
+        quantity: cripplesBelow * qty,
+        unit: 'pcs',
+        notes: `Sill ${opening.sillHeightFt ?? 0}'${opening.sillHeightIn ?? 0}" from floor`,
+        zone: isSecond ? 'second-floor' : 'walls',
+      })
+    }
+  }
   return items
 }
 
@@ -169,10 +246,9 @@ function storyWallItems(
     zone: 'walls',
   })
 
-  const platePcs = Math.ceil((exteriorWallLf * 3) / 8)
   items.push({
     description: `2x6 x 8' ${prefix}exterior top & bottom plates`,
-    quantity: platePcs,
+    quantity: Math.ceil((exteriorWallLf * 3) / 8),
     unit: 'pcs',
     notes: 'Double top plate',
     zone: 'walls',
@@ -204,7 +280,12 @@ function processStory(
   const materials: MaterialItem[] = []
   materials.push(...storyFloorItems(story, tieInLf, label, floorSpacingIn, wasteFactor, ptRim, isSecond))
   materials.push(...storyWallItems(story, label, wallSpacingIn, wasteFactor, isSecond))
-  materials.push(...storyPartitionItems(story.rooms, story.ceilingHeightFt, label, wallSpacingIn, isSecond))
+  if (story.interiorMode === 'measured') {
+    materials.push(...storyMeasuredInteriorItems(story.interiorWalls, story.ceilingHeightFt, label, wallSpacingIn, isSecond))
+  } else {
+    materials.push(...storyPartitionItems(story.rooms, story.ceilingHeightFt, label, wallSpacingIn, isSecond))
+  }
+  materials.push(...storyOpeningItems(story.openings, label, wallSpacingIn, isSecond))
   return materials
 }
 
@@ -225,38 +306,6 @@ export function calculateBetaTakeoff(input: BetaInput): MaterialItem[] {
     if (zone.hasSecondFloor && zone.secondFloor) {
       const second = effectiveStory(zone.secondFloor, first)
       materials.push(...processStory(second, 0, label, floorSpacingIn, wallSpacingIn, wasteFactor, false, true))
-    }
-  }
-
-  for (const opening of input.openings) {
-    const qty = opening.quantity || 1
-    const openingWidthIn = opening.widthFt * 12 + opening.widthIn
-    const headerLength = openingWidthIn + 6
-    const dimStr = `${opening.widthFt}'${opening.widthIn}" × ${opening.heightFt}'${opening.heightIn}"`
-    const qtyLabel = qty > 1 ? `${qty}× ` : ''
-    materials.push({
-      description: `${qtyLabel}${opening.type} opening ${dimStr} – 2-ply 2x12 header`,
-      quantity: 2 * qty,
-      unit: 'pcs',
-      notes: `Two 2x12s, ${headerLength}" rough`,
-      zone: 'walls',
-    })
-    materials.push({
-      description: `  King studs (2) + Jack studs (2)`,
-      quantity: 4 * qty,
-      unit: 'pcs',
-      zone: 'walls',
-    })
-    const sillHeightIn = (opening.sillHeightFt ?? 0) * 12 + (opening.sillHeightIn ?? 0)
-    if (sillHeightIn > 0) {
-      const cripplesBelow = Math.ceil(openingWidthIn / input.wallSpacing) + 1
-      materials.push({
-        description: `  Cripple studs below sill`,
-        quantity: cripplesBelow * qty,
-        unit: 'pcs',
-        notes: `Sill ${opening.sillHeightFt ?? 0}'${opening.sillHeightIn ?? 0}" from floor`,
-        zone: 'walls',
-      })
     }
   }
 

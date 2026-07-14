@@ -11,6 +11,7 @@ import type {
   RafterSize,
   CeilingType,
 } from '../types'
+import { OPENING_PRESETS, findOpeningPreset, parseOpeningCode } from '../utils/openingPresets'
 
 interface ProjectFormProps {
   onSubmit: (input: ProjectInput) => void
@@ -150,6 +151,19 @@ function OpeningRow({
   onRemove: () => void
   onChange: (o: Opening) => void
 }) {
+  function applyPlanCode(raw: string) {
+    const preset = findOpeningPreset(raw) ?? parseOpeningCode(raw)
+    if (!preset) return
+    onChange({
+      ...opening,
+      type: preset.type,
+      widthFt: preset.widthFt,
+      widthIn: preset.widthIn,
+      heightFt: preset.heightFt,
+      heightIn: preset.heightIn,
+    })
+  }
+
   return (
     <div className="opening-row">
       <div className="opening-qty">
@@ -162,6 +176,46 @@ function OpeningRow({
           onChange={(e) =>
             onChange({ ...opening, quantity: Math.max(1, parseInt(e.target.value, 10) || 1) })
           }
+        />
+      </div>
+      <div className="field opening-preset-field">
+        <label>Plan code</label>
+        <select
+          className="opening-preset-select"
+          value=""
+          onChange={(e) => {
+            if (e.target.value) applyPlanCode(e.target.value)
+          }}
+        >
+          <option value="">Select…</option>
+          <optgroup label="Doors">
+            {OPENING_PRESETS.filter((p) => p.type === 'door').map((p) => (
+              <option key={p.code} value={p.code}>{p.label}</option>
+            ))}
+          </optgroup>
+          <optgroup label="Windows">
+            {OPENING_PRESETS.filter((p) => p.type === 'window').map((p) => (
+              <option key={p.code} value={p.code}>{p.label}</option>
+            ))}
+          </optgroup>
+        </select>
+        <input
+          type="text"
+          className="opening-code-input"
+          placeholder="or 3068"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              applyPlanCode((e.target as HTMLInputElement).value)
+              ;(e.target as HTMLInputElement).value = ''
+            }
+          }}
+          onBlur={(e) => {
+            if (e.target.value.trim()) {
+              applyPlanCode(e.target.value)
+              e.target.value = ''
+            }
+          }}
         />
       </div>
       <select

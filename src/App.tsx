@@ -28,6 +28,14 @@ function App() {
         </p>
       </header>
 
+      <nav className="app-tool-nav" aria-label="Lumberly tools">
+        <a href="/" aria-current="page">Framing</a>
+        <span className="app-tool-nav-sep">·</span>
+        <a href="/siding">Siding</a>
+        <span className="app-tool-nav-sep">·</span>
+        <a href="/beta">Advanced framing (beta)</a>
+      </nav>
+
       <main className="app-main">
         <section className="seo-intro" aria-label="Lumberly overview">
           <h2>Quick Framing Estimates for Lumber Yard Pricing</h2>
@@ -48,7 +56,9 @@ function App() {
       </main>
 
       <footer className="app-footer">
-        <a href="/beta">L-shape, garage wing, or partial 2nd floor? Try the advanced takeoff (beta)</a>
+        <a href="/siding">Siding takeoff</a>
+        {' · '}
+        <a href="/beta">L-shape, garage wing, or partial 2nd floor? Try advanced framing (beta)</a>
         {' · '}
         <a href="https://poschventures.com" target="_blank" rel="noopener noreferrer">
           For more, visit Posch Ventures

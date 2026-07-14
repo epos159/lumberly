@@ -4,6 +4,8 @@ import { exportToCsv, exportToPdf } from '../utils/export'
 interface MaterialListProps {
   materials: MaterialItem[]
   projectName?: string
+  /** Framing disclaimer by default; siding uses envelope messaging */
+  variant?: 'framing' | 'siding'
 }
 
 /** Group materials by zone for summary (floor, walls, ceiling, second-floor) */
@@ -30,11 +32,11 @@ const ZONE_LABELS: Record<string, string> = {
   'second-floor': 'Second floor (floor/ceiling separation)',
 }
 
-export default function MaterialList({ materials, projectName }: MaterialListProps) {
+export default function MaterialList({ materials, projectName, variant = 'framing' }: MaterialListProps) {
   if (materials.length === 0) return null
 
   const { byZone, zoneOrder } = buildZoneSummary(materials)
-  const hasZoneSummary = byZone.size > 0
+  const hasZoneSummary = byZone.size > 0 && variant === 'framing'
 
   return (
     <section className="material-list">
@@ -100,15 +102,27 @@ export default function MaterialList({ materials, projectName }: MaterialListPro
         </div>
       )}
       <div className="disclaimer-box">
-        <strong>Estimate only.</strong> Verify against plans and applicable code (e.g. IRC span tables).
-        Sizes assume #2 SYP or equivalent—verify for species and grade.{' '}
-        <a
-          href="https://awc.org/resources/span-options-calculator-for-wood-joists-and-rafters/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          AWC Span Calculator
-        </a>
+        {variant === 'siding' ? (
+          <>
+            <strong>Estimate only.</strong> Verify against elevations and openings on the plan.
+            Starter strip, soffit, fascia, and housewrap are not included.
+            Waste covers cuts and pattern; adjust for scrap-heavy vinyl or Hardie installs.
+          </>
+        ) : (
+          <>
+            <strong>Estimate only — conventional stick framing assumed</strong> (e.g. 2×10 floor joists, 2×6 exterior walls).
+            Engineered floor systems (I-joists, trusses) will differ — compare walls and subfloor separately when validating against a yard quote.
+            Verify against plans and applicable code (e.g. IRC span tables).
+            Sizes assume #2 SYP or equivalent—verify for species and grade.{' '}
+            <a
+              href="https://awc.org/resources/span-options-calculator-for-wood-joists-and-rafters/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              AWC Span Calculator
+            </a>
+          </>
+        )}
       </div>
     </section>
   )

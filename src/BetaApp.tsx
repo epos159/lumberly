@@ -39,6 +39,14 @@ export default function BetaApp() {
         <a href="/">← Back to standard calculator</a>
       </div>
 
+      <nav className="app-tool-nav" aria-label="Lumberly tools">
+        <a href="/">Framing</a>
+        <span className="app-tool-nav-sep">·</span>
+        <a href="/siding">Siding</a>
+        <span className="app-tool-nav-sep">·</span>
+        <a href="/beta" aria-current="page">Advanced framing (beta)</a>
+      </nav>
+
       <main className="app-main">
         <BetaForm onSubmit={handleSubmit} />
         {materials.length > 0 && (
@@ -47,7 +55,9 @@ export default function BetaApp() {
       </main>
 
       <footer className="app-footer">
-        <a href="/">← Standard calculator</a>
+        <a href="/">Framing</a>
+        {' · '}
+        <a href="/siding">Siding</a>
         {' · '}
         <a href="https://poschventures.com" target="_blank" rel="noopener noreferrer">
           For more, visit Posch Ventures
