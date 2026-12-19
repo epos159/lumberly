@@ -1,4 +1,5 @@
 import type { ProjectInput, MaterialItem, Room } from '../types'
+import { IRC_NOTE, ftIn, ridgeFor, sizeCeilingJoist, sizeFloorJoist, sizeHeader, sizeRafter } from './ircSizing'
 
 /**
  * Convert feet and inches to total inches
@@ -59,27 +60,26 @@ export function calculateTakeoff(input: ProjectInput): MaterialItem[] {
   const hasSecondFloor = input.includeSecondFloor === true
   const floorSpanFt = toFeet(spanIn)
 
-  // Span warning: 2x10 typical max ~15–16' at 16" OC, ~18' at 12" OC
-  const floorSpanLimit = floorSpacing === 12 ? 18 : floorSpacing === 24 ? 13 : 15
-  const floorSpanWarning =
-    floorSpanFt > floorSpanLimit + 1
-      ? ` Span ${floorSpanFt.toFixed(1)}' may exceed 2x10 capacity—verify IRC span tables or consider LVL.`
-      : floorSpanFt > floorSpanLimit
-        ? ' Verify span against IRC span tables.'
-        : ''
+  // Size joists from the 2021 IRC table (2x10 minimum, upsized when the span needs it)
+  const fj = sizeFloorJoist(floorSpanFt, floorSpacing)
+  const floorSpanWarning = !fj.ok
+    ? ` Span ${ftIn(floorSpanFt)} is over the IRC max for 2x12 (${ftIn(fj.maxSpanFt)}) at ${floorSpacing}" OC—use closer spacing, a mid-span beam, or engineered joists (I-joist/LVL).`
+    : fj.upsized
+      ? ` Upsized to ${fj.size} for a ${ftIn(floorSpanFt)} span (IRC max ${ftIn(fj.maxSpanFt)}).`
+      : ''
 
   materials.push({
-    description: `2x10 x ${joistLengthFt}' ${hasSecondFloor ? '1st floor ' : ''}floor joists`,
+    description: `${fj.size} x ${joistLengthFt}' ${hasSecondFloor ? '1st floor ' : ''}floor joists`,
     quantity: numJoists,
     unit: 'pcs',
-    notes: `${floorSpacing}" OC, span table dependent.${floorSpanWarning}`.trim(),
+    notes: `${floorSpacing}" OC, ${ftIn(floorSpanFt)} span.${floorSpanWarning} ${IRC_NOTE}`.trim(),
     zone: 'floor',
   })
 
   // Rim/band joist - perimeter (PT when at grade)
   const ptRim = input.ptRimJoistAtGrade === true
   materials.push({
-    description: `2x10 ${ptRim ? 'PT ' : ''}${hasSecondFloor ? '1st floor ' : ''}rim joist`,
+    description: `${fj.size} ${ptRim ? 'PT ' : ''}${hasSecondFloor ? '1st floor ' : ''}rim joist`,
     quantity: Math.ceil(perimeterFt),
     unit: 'lin ft',
     notes: ptRim ? 'Pressure-treated, at grade' : input.isAddition ? '3 walls (addition)' : undefined,
@@ -111,14 +111,14 @@ export function calculateTakeoff(input: ProjectInput): MaterialItem[] {
   // Second floor framing
   if (hasSecondFloor) {
     materials.push({
-      description: `2x10 x ${joistLengthFt}' 2nd floor joists`,
+      description: `${fj.size} x ${joistLengthFt}' 2nd floor joists`,
       quantity: numJoists,
       unit: 'pcs',
-      notes: `${floorSpacing}" OC, span table dependent.${floorSpanWarning}`.trim(),
+      notes: `${floorSpacing}" OC, ${ftIn(floorSpanFt)} span.${floorSpanWarning}`.trim(),
       zone: 'second-floor',
     })
     materials.push({
-      description: '2x10 2nd floor rim joist',
+      description: `${fj.size} 2nd floor rim joist`,
       quantity: Math.ceil(perimeterFt),
       unit: 'lin ft',
       notes: input.isAddition ? '3 walls (addition)' : undefined,
@@ -202,25 +202,46 @@ export function calculateTakeoff(input: ProjectInput): MaterialItem[] {
     })
   }
 
-  // Openings - headers (2-ply 2x12), king studs, jack studs, cripples, sill
+  // Building width for header sizing is measured perpendicular to the ridge (IRC R602.7 footnote c).
+  // With no roof entered, assume the roof spans the same way as the floor joists.
+  let headerBuildingWidthFt = floorSpanFt
+  if (input.roof?.includeRoof) {
+    const ridgeDir =
+      input.roof.reverseGable === true
+        ? (input.joistDirection === 'along-width' ? 'width' : 'length')
+        : input.roof.ridgeDirection
+    headerBuildingWidthFt = ridgeDir === 'length' ? widthFt : lengthFt
+  }
+
+  // Openings - headers sized per IRC Table R602.7(1) (2-2x12 minimum), king studs, jack studs, cripples, sill
   for (const opening of input.openings) {
     const qty = opening.quantity || 1
     const openingWidthIn = toInches(opening.widthFt, opening.widthIn)
     const sillHeightIn = toInches(opening.sillHeightFt ?? 0, opening.sillHeightIn ?? 0)
-    const headerLength = openingWidthIn + 6
+    // Header spans the rough opening (~2" wider than the door/window size)
+    const hdr = sizeHeader((openingWidthIn + 2) / 12, headerBuildingWidthFt, hasSecondFloor)
+    const plies = hdr.size.startsWith('3-') ? 3 : 2
+    const headerLength = openingWidthIn + 2 + 3 * hdr.jacksPerEnd
     const dimStr = `${opening.widthFt}'${opening.widthIn}" × ${opening.heightFt}'${opening.heightIn}"`
     const qtyLabel = qty > 1 ? `${qty}× ` : ''
+    const hdrNote = !hdr.ok
+      ? ` Over the IRC table max for 3-2x12 (${ftIn(hdr.maxSpanFt)})—use an engineered (LVL) header.`
+      : hdr.upsized
+        ? ` Upsized for a ${ftIn((openingWidthIn + 2) / 12)} opening (2-2x12 max ${ftIn(sizeHeader(0, headerBuildingWidthFt, hasSecondFloor).maxSpanFt)}).`
+        : ''
     materials.push({
-      description: `${qtyLabel}${opening.type} opening ${dimStr} - 2-ply 2x12 header`,
-      quantity: 2 * qty,
+      description: `${qtyLabel}${opening.type} opening ${dimStr} - ${hdr.size} header`,
+      quantity: plies * qty,
       unit: 'pcs',
-      notes: `Two 2x12s, ${headerLength}" rough`,
+      notes: `${plies === 3 ? 'Three' : 'Two'} 2x12s, ${headerLength}" long, ${ftIn(headerBuildingWidthFt)} building width${hasSecondFloor ? ', floor above' : ''}.${hdrNote}`,
       zone: 'walls',
     })
+    const jacks = 2 * hdr.jacksPerEnd
     materials.push({
-      description: `  King studs (2) + Jack studs (2)`,
-      quantity: 4 * qty,
+      description: `  King studs (2) + Jack studs (${jacks})`,
+      quantity: (2 + jacks) * qty,
       unit: 'pcs',
+      notes: hdr.jacksPerEnd > 1 ? `${hdr.jacksPerEnd} jack studs each end (IRC R602.7)` : undefined,
       zone: 'walls',
     })
     if (sillHeightIn > 0) {
@@ -280,26 +301,25 @@ export function calculateTakeoff(input: ProjectInput): MaterialItem[] {
     const rafterLengthFt = rafterRunFt * mult
     const rafterLengthOrder = Math.ceil(rafterLengthFt / 2) * 2 || 10
 
-    // Rafter span warning: half-span for gable
+    // Rafter span = horizontal distance wall to ridge (gable) or wall to wall (shed); IRC Table R802.4.1
     const rafterHalfSpanFt = roof.roofType === 'gable' ? spanDimFt / 2 : spanDimFt
-    const rafterSpanLimit = roof.rafterSize === '2x6' ? 12 : roof.rafterSize === '2x8' ? 15 : 18
-    const rafterSpanWarning =
-      rafterHalfSpanFt > rafterSpanLimit + 1
-        ? `. Half-span ${rafterHalfSpanFt.toFixed(1)}' may exceed ${roof.rafterSize}—verify IRC span tables`
-        : rafterHalfSpanFt > rafterSpanLimit
-          ? '. Verify span against IRC span tables'
-          : ''
+    const rf = sizeRafter(rafterHalfSpanFt, roofSpacing, roof.rafterSize)
+    const rafterSpanWarning = !rf.ok
+      ? `. ${ftIn(rafterHalfSpanFt)} span is over the IRC max for 2x12 (${ftIn(rf.maxSpanFt)})—use closer spacing, a structural ridge, or trusses`
+      : rf.upsized
+        ? `. Upsized from ${roof.rafterSize} for a ${ftIn(rafterHalfSpanFt)} span (IRC max ${ftIn(rf.maxSpanFt)})`
+        : ''
 
     materials.push({
-      description: `${roof.rafterSize} x ${rafterLengthOrder}' rafters`,
+      description: `${rf.size} x ${rafterLengthOrder}' rafters`,
       quantity: rafterCount,
       unit: 'pcs',
-      notes: `${roof.roofType}, ${roof.pitch}/12, ${roofSpacing}" OC${roof.reverseGable ? ', reverse gable' : ''}${rafterSpanWarning}`.trim(),
+      notes: `${roof.roofType}, ${roof.pitch}/12, ${roofSpacing}" OC${roof.reverseGable ? ', reverse gable' : ''}${rafterSpanWarning}. ${IRC_NOTE}`.trim(),
       zone: 'ceiling',
     })
 
     if (roof.roofType === 'gable' && roof.ridgeBoard) {
-      const ridgeSize = roof.rafterSize === '2x6' ? '2x8' : '2x10'
+      const ridgeSize = ridgeFor(rf.size)
       materials.push({
         description: `${ridgeSize} ridge board`,
         quantity: Math.ceil(ridgeLengthFt),
@@ -327,11 +347,18 @@ export function calculateTakeoff(input: ProjectInput): MaterialItem[] {
       const joistSpanFt = spanDimFt
       const joistCount = Math.ceil((ridgeLengthFt * 12) / roofSpacing) + 1
       const joistLengthOrder = Math.ceil(joistSpanFt / 2) * 2 || 10
+      const roofRiseFt = rafterHalfSpanFt * (roof.pitch / 12)
+      const cj = sizeCeilingJoist(joistSpanFt, roofSpacing, roofRiseFt)
+      const cjNote = !cj.ok
+        ? ` Over the IRC max for 2x10 (${ftIn(cj.maxSpanFt)})—add a bearing wall or beam at mid-span.`
+        : cj.upsized
+          ? ` Upsized for a ${ftIn(joistSpanFt)} span (IRC max ${ftIn(cj.maxSpanFt)}).`
+          : ''
       materials.push({
-        description: `2x6 x ${joistLengthOrder}' ceiling joists`,
+        description: `${cj.size} x ${joistLengthOrder}' ceiling joists`,
         quantity: joistCount,
         unit: 'pcs',
-        notes: `${roofSpacing}" OC, flat ceiling`,
+        notes: `${roofSpacing}" OC, flat ceiling, attic ${cj.limitedStorage ? 'with limited storage' : 'without storage'}.${cjNote}`,
         zone: 'ceiling',
       })
     }
