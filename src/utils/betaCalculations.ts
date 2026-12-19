@@ -37,9 +37,46 @@ export function effectiveStory(story: BetaStory, firstFloor?: BetaStory): BetaSt
       ...story,
       areaSqFt: firstFloor.areaSqFt,
       exteriorWallLf: firstFloor.exteriorWallLf,
+      useFootprintForArea: firstFloor.useFootprintForArea,
+      footprintLengthFt: firstFloor.footprintLengthFt,
+      footprintLengthIn: firstFloor.footprintLengthIn,
+      footprintWidthFt: firstFloor.footprintWidthFt,
+      footprintWidthIn: firstFloor.footprintWidthIn,
     }
   }
   return story
+}
+
+/**
+ * Best rectangle for joist/rafter layout from what the user entered.
+ * spanFt = distance the joists (and rafters) cover; runFt = length of the wall they're spaced along.
+ *  1. Footprint L×W entered → use it; joists span the shorter side.
+ *  2. Addition (tie-in LF > 0) → tie-in wall is the run; depth out from the house = area ÷ tie-in.
+ *  3. Standalone → solve L + W = perimeter ÷ 2 and L × W = area; joists span the shorter side.
+ */
+export function joistLayout(story: BetaStory, tieInLf: number): { spanFt: number; runFt: number } {
+  const area = story.areaSqFt
+  if (area <= 0) return { spanFt: 0, runFt: 0 }
+
+  if (story.useFootprintForArea) {
+    const l = (story.footprintLengthFt ?? 0) + (story.footprintLengthIn ?? 0) / 12
+    const w = (story.footprintWidthFt ?? 0) + (story.footprintWidthIn ?? 0) / 12
+    if (l > 0 && w > 0) return { spanFt: Math.min(l, w), runFt: Math.max(l, w) }
+  }
+
+  if (tieInLf > 0) {
+    return { spanFt: area / tieInLf, runFt: tieInLf }
+  }
+
+  const halfPerimeter = story.exteriorWallLf / 2
+  const disc = halfPerimeter * halfPerimeter - 4 * area
+  if (halfPerimeter <= 0 || disc < 0) {
+    // Perimeter too short for this area (or missing): assume a square
+    const side = Math.sqrt(area)
+    return { spanFt: side, runFt: side }
+  }
+  const root = Math.sqrt(disc)
+  return { spanFt: (halfPerimeter - root) / 2, runFt: (halfPerimeter + root) / 2 }
 }
 
 function storyPartitionItems(
@@ -169,8 +206,7 @@ function storyFloorItems(
   const { areaSqFt, exteriorWallLf } = story
 
   const perimeterTotal = exteriorWallLf + tieInLf
-  const avgSpanFt = perimeterTotal > 0 ? areaSqFt / (perimeterTotal / 2) : 0
-  const avgRunFt = perimeterTotal > 0 ? perimeterTotal / 2 : 0
+  const { spanFt: avgSpanFt, runFt: avgRunFt } = joistLayout(story, tieInLf)
 
   const spanIn = toInches(avgSpanFt)
   const runIn = toInches(avgRunFt)
@@ -305,7 +341,8 @@ export function calculateBetaTakeoff(input: BetaInput): MaterialItem[] {
 
     if (zone.hasSecondFloor && zone.secondFloor) {
       const second = effectiveStory(zone.secondFloor, first)
-      materials.push(...processStory(second, 0, label, floorSpacingIn, wallSpacingIn, wasteFactor, false, true))
+      // Pass the tie-in so 2nd-floor joists lay out like the 1st floor (sill/PT items are 1st floor only)
+      materials.push(...processStory(second, zone.tieInLf, label, floorSpacingIn, wallSpacingIn, wasteFactor, false, true))
     }
   }
 
@@ -314,9 +351,7 @@ export function calculateBetaTakeoff(input: BetaInput): MaterialItem[] {
     const primaryZone = input.zones[0]
     if (primaryZone) {
       const story = primaryZone.firstFloor
-      const perimeterTotal = story.exteriorWallLf + primaryZone.tieInLf
-      const avgSpanFt = perimeterTotal > 0 ? story.areaSqFt / (perimeterTotal / 2) : 0
-      const avgRunFt = perimeterTotal > 0 ? perimeterTotal / 2 : 0
+      const { spanFt: avgSpanFt, runFt: avgRunFt } = joistLayout(story, primaryZone.tieInLf)
 
       const pitchMultiplier: Record<number, number> = {
         3: Math.sqrt(1 + (3 / 12) ** 2),
