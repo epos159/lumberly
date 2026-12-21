@@ -415,6 +415,9 @@ body {
 
 @media print {
   .app-header,
+  .app-tool-nav,
+  .seo-intro,
+  .beta-banner,
   .project-form,
   .app-footer,
   .export-buttons {
